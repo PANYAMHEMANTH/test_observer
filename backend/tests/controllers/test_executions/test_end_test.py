@@ -13,10 +13,13 @@
 # SPDX-FileCopyrightText: Copyright 2024 Canonical Ltd.
 # SPDX-License-Identifier: AGPL-3.0-only
 
+from functools import partial
+
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from test_observer.common.enums import Permission
+from test_observer.data_access.models import TestCase
 from test_observer.data_access.models_enums import (
     TestExecutionStatus,
     TestResultStatus,
@@ -263,3 +266,56 @@ def test_apply_test_result_attachment_rules(test_client: TestClient, generator: 
     assert response.status_code == 200
     assert test_execution.test_results[0].issue_attachments[0].issue_id == issue.id
     assert test_execution.test_results[0].issue_attachments[0].attachment_rule_id == attachment_rule_id
+
+
+def test_end_test_same_case_name_in_different_families(
+    test_client: TestClient,
+    generator: DataGenerator,
+    db_session: Session,
+):
+    name = "shared-end-test-case"
+    submissions = []
+    for family in ("snap", "charm"):
+        artefact = generator.gen_artefact("beta", family=family, name=f"{family}-artefact")
+        artefact_build = generator.gen_artefact_build(artefact)
+        environment = generator.gen_environment(name=f"{family}-environment")
+        generator.gen_artefact_build_environment_review(artefact_build, environment)
+        test_execution = generator.gen_test_execution(
+            artefact_build,
+            environment,
+            ci_link=f"http://{family}.localhost",
+        )
+        submissions.append(
+            (
+                test_execution,
+                {
+                    "name": name,
+                    "status": "pass",
+                    "template_id": f"{family}.template",
+                    "category": f"{family}-category",
+                    "comment": "",
+                    "io_log": "",
+                },
+            )
+        )
+
+    for test_execution, result in submissions:
+        response = make_authenticated_request(
+            partial(
+                test_client.put,
+                "/v1/test-executions/end-test",
+                json={"ci_link": test_execution.ci_link, "test_results": [result]},
+            ),
+            Permission.change_test,
+        )
+        assert response.status_code == 200
+
+    for test_execution, result in submissions:
+        assert test_execution.test_results[0].test_case.template_id == result["template_id"]
+        assert test_execution.test_results[0].test_case.category == result["category"]
+
+    test_cases = db_session.query(TestCase).filter_by(name=name).order_by(TestCase.family).all()
+    assert [(test_case.family, test_case.template_id, test_case.category) for test_case in test_cases] == [
+        ("charm", "charm.template", "charm-category"),
+        ("snap", "snap.template", "snap-category"),
+    ]

@@ -89,11 +89,13 @@ def _store_c3_test_results(
     c3_test_results: list[C3TestResult],
     test_execution: TestExecution,
 ) -> None:
+    family = test_execution.artefact_build.artefact.family
+
     for r in c3_test_results:
         test_case = get_or_create(
             db,
             TestCase,
-            filter_kwargs={"name": r.name},
+            filter_kwargs={"name": r.name, "family": family},
             creation_kwargs={"category": r.category},
         )
 

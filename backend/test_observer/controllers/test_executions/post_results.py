@@ -64,11 +64,13 @@ def post_results(
     if test_execution is None:
         raise HTTPException(status_code=404, detail="TestExecution not found")
 
+    family = test_execution.artefact_build.artefact.family
+
     for result in request:
         test_case = get_or_create(
             db,
             TestCase,
-            filter_kwargs={"name": result.name},
+            filter_kwargs={"name": result.name, "family": family},
             creation_kwargs={
                 "category": result.category,
                 "template_id": result.template_id,
